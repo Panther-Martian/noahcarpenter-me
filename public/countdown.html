@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Countdown</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="description" content="Thirty-five more times stand between you and the goal. Tap to count one off.">
+<meta name="theme-color" content="#F5C518">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Lilita+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+/* The whole app is one tall tap target, so the layout is a single column
+   with the running total pinned where the thumb is not. */
+.wrap{max-width:560px;padding-top:24px}
+
+.tally{
+  position:sticky;
+  top:12px;
+  z-index:2;
+  background:var(--card);
+  border:3px solid var(--line);
+  border-radius:18px;
+  box-shadow:5px 5px 0 var(--line);
+  padding:16px 18px;
+  text-align:center;
+}
+.tally .big{
+  display:block;
+  font-family:"Lilita One","Impact",sans-serif;
+  font-weight:400;
+  font-size:clamp(2rem,10vw,3rem);
+  line-height:1.05;
+  letter-spacing:.03em;
+  text-transform:uppercase;
+  color:var(--accent);
+}
+.tally .msg{
+  display:block;
+  margin-top:6px;
+  font-weight:600;
+  font-size:clamp(.95rem,3.6vw,1.1rem);
+  line-height:1.35;
+  color:var(--ink);
+  min-height:2.7em;
+}
+.tally .bar{
+  margin-top:12px;
+  height:10px;
+  border:2px solid var(--line);
+  border-radius:99px;
+  background:var(--bg);
+  overflow:hidden;
+}
+.tally .bar i{
+  display:block;
+  height:100%;
+  width:0%;
+  background:var(--accent);
+  transition:width .25s ease;
+}
+
+h1{margin:26px 0 22px}
+
+/* The jar itself is the button. No frame around it — the die-cut drop-shadow
+   outline is what reads as an edge in both themes. */
+.jarbtn{
+  display:block;
+  width:100%;
+  margin:0 auto;
+  padding:0;
+  border:0;
+  background:none;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+  touch-action:manipulation;
+  transition:transform .09s ease, filter .09s ease;
+}
+.jarbtn img{
+  display:block;
+  width:clamp(220px,66vw,340px);
+  height:auto;
+  margin:0 auto;
+  filter:
+    drop-shadow(2px 0 0 var(--sticker))
+    drop-shadow(-2px 0 0 var(--sticker))
+    drop-shadow(0 2px 0 var(--sticker))
+    drop-shadow(0 -2px 0 var(--sticker))
+    drop-shadow(6px 10px 10px rgba(0,0,0,.28));
+}
+.jarbtn:hover{transform:translateY(-3px)}
+.jarbtn:active{transform:scale(.94) translateY(2px)}
+.jarbtn:focus-visible{outline:3px solid var(--accent);outline-offset:8px;border-radius:20px}
+.jarbtn[disabled]{cursor:default;opacity:.45;transform:none}
+
+/* One tap's worth of feedback, floating up off the jar. */
+.stage{position:relative}
+.pop{
+  position:absolute;
+  left:50%;
+  top:38%;
+  transform:translate(-50%,-50%);
+  pointer-events:none;
+  font-family:"Lilita One","Impact",sans-serif;
+  font-size:clamp(2rem,9vw,2.8rem);
+  color:var(--accent);
+  text-shadow:0 2px 0 var(--line);
+  animation:pop .7s ease-out forwards;
+}
+@keyframes pop{
+  0%{opacity:0;transform:translate(-50%,-30%) scale(.7)}
+  25%{opacity:1}
+  100%{opacity:0;transform:translate(-50%,-160%) scale(1.15)}
+}
+
+/* Only ever shown when the shared count could not be reached. */
+.note{
+  margin:26px auto 0;
+  max-width:360px;
+  text-align:center;
+  font-size:.85rem;
+  font-weight:500;
+  line-height:1.4;
+  color:var(--muted);
+}
+.note[hidden]{display:none}
+
+.row{display:flex;gap:10px;justify-content:center;margin-top:30px;flex-wrap:wrap}
+
+@media (prefers-reduced-motion:reduce){
+  .jarbtn,.tally .bar i{transition:none}
+  .pop{animation-duration:.01ms}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <main>
+    <div class="tally" aria-live="polite">
+      <span class="big" id="count">35 more to go!</span>
+      <span class="msg" id="msg"></span>
+      <div class="bar"><i id="bar"></i></div>
+    </div>
+
+    <h1>The Countdown</h1>
+
+    <div class="stage">
+      <button class="jarbtn" id="jar" type="button" aria-label="Count one off">
+        <img src="mayo.webp" alt="A jar of Duke's Real Mayonnaise" width="2000" height="2000">
+      </button>
+    </div>
+
+    <p class="note" id="note" hidden></p>
+
+    <div class="row">
+      <a class="back" href="/" style="margin:0">&larr; Home</a>
+    </div>
+  </main>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var TOTAL = 35;
+  var API   = "/api/countdown";
+  var KEY   = "noah-countdown-left";   // offline cache only; the server is the truth
+
+  var countEl = document.getElementById("count");
+  var msgEl   = document.getElementById("msg");
+  var barEl   = document.getElementById("bar");
+  var jarEl   = document.getElementById("jar");
+  var noteEl  = document.getElementById("note");
+
+  // Messages are keyed to how many times are LEFT. First match from the top
+  // wins, so the exact-number lines sit above the range lines.
+  var LINES = [
+    { at: 35, text: "Nothing has happened yet. Thirty-five more times stand between you and the goal." },
+    { at: 34, text: "One down. Thirty-four more times is still a number with weight to it." },
+    { at: 25, text: "Ten in. You have made a dent, and the dent is holding." },
+    { at: 18, text: "Halfway-ish. This is the part where people quietly stop telling their friends." },
+    { at: 17, text: "Past halfway. It is all downhill from here, allegedly." },
+    { at: 10, text: "Ten left. Single digits are close enough to taste." },
+    { at: 5,  text: "Five to go. Start thinking about what you'll say in the speech." },
+    { at: 4,  text: "Four. That's one per limb. Keep going." },
+    { at: 3,  text: "Three left. Dangerously close to the end now." },
+    { at: 2,  text: "Two. Two! Do not get cocky." },
+    { at: 1,  text: "One more time. Everything has led to this moment." },
+    { at: 0,  text: "Done. All thirty-five. Nobody asked you to do this and you did it anyway." },
+    { min: 30, text: "Barely started. The number is not impressed yet." },
+    { min: 26, text: "Early days. Pace yourself — this is a marathon." },
+    { min: 19, text: "Grinding through the middle. No glory here, just repetition." },
+    { min: 11, text: "The home stretch is in sight. Sort of. Squint." },
+    { min: 6,  text: "Under ten. This is officially a problem for future you." }
+  ];
+
+  function lineFor(left){
+    for (var i = 0; i < LINES.length; i++) {
+      var l = LINES[i];
+      if (l.at === left) return l.text;
+      if (l.min !== undefined && left >= l.min) return l.text;
+    }
+    return "";
+  }
+
+  function headlineFor(left){
+    if (left === 0) return "All 35 done!";
+    if (left === 1) return "1 more to go!";
+    return left + " more to go!";
+  }
+
+  function cached(){
+    var n;
+    try { n = parseInt(localStorage.getItem(KEY), 10); } catch (e) { return TOTAL; }
+    return (isNaN(n) || n < 0 || n > TOTAL) ? TOTAL : n;
+  }
+  function cache(n){
+    try { localStorage.setItem(KEY, String(n)); } catch (e) {}
+  }
+
+  var left    = cached();   // shown straight away, corrected by the server below
+  var pending = 0;          // taps not yet sent
+  var timer   = null;
+  var offline = false;
+
+  function render(){
+    countEl.textContent = headlineFor(left);
+    msgEl.textContent = lineFor(left);
+    barEl.style.width = Math.round(((TOTAL - left) / TOTAL) * 100) + "%";
+    jarEl.disabled = left === 0;
+    document.title = left === 0 ? "The Countdown — done"
+                                : headlineFor(left) + " — The Countdown";
+
+    noteEl.hidden = !offline;
+    if (offline) {
+      noteEl.textContent =
+        "Can't reach the shared count right now, so this is counting on this device only. " +
+        "It will catch up when the connection is back.";
+    }
+  }
+
+  function pop(text){
+    var el = document.createElement("span");
+    el.className = "pop";
+    el.setAttribute("aria-hidden", "true");
+    el.textContent = text;
+    jarEl.parentNode.appendChild(el);
+    setTimeout(function(){ if (el.parentNode) el.parentNode.removeChild(el); }, 750);
+  }
+
+  function accept(n){
+    // The server's number wins, except for taps still waiting to be sent.
+    left = Math.max(0, Math.min(TOTAL, n) - pending);
+    offline = false;
+    cache(left);
+    render();
+  }
+
+  function fail(){
+    offline = true;
+    render();
+  }
+
+  function pull(){
+    if (pending) return;   // mid-flight taps would be clobbered
+    fetch(API, { cache: "no-store" })
+      .then(function(r){ return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function(j){ if (j && j.ok) accept(j.left); else fail(); })
+      .catch(fail);
+  }
+
+  function flush(){
+    timer = null;
+    if (!pending) return;
+    var sending = pending;
+    fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "tick", by: sending })
+    })
+      .then(function(r){ return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function(j){
+        if (!j || !j.ok) throw 0;
+        pending -= sending;              // taps added while in flight stay queued
+        accept(j.left);
+        if (pending) schedule();
+      })
+      .catch(function(){
+        fail();
+        schedule(4000);                  // keep the taps queued and try again
+      });
+  }
+
+  function schedule(delay){
+    if (timer) clearTimeout(timer);
+    // KV takes about one write per second to a key, and tapping is faster than
+    // that, so taps go up in a batch shortly after the last one.
+    timer = setTimeout(flush, delay === undefined ? 700 : delay);
+  }
+
+  jarEl.addEventListener("click", function(){
+    if (left <= 0) return;
+    left -= 1;
+    pending += 1;
+    cache(left);
+    render();
+    pop(left === 0 ? "🎉" : "−1");
+    schedule();
+  });
+
+  // Another device may have moved the number along while this tab sat idle.
+  document.addEventListener("visibilitychange", function(){
+    if (!document.hidden) pull();
+  });
+  window.addEventListener("focus", pull);
+  window.addEventListener("online", function(){ pending ? schedule(0) : pull(); });
+
+  // Don't lose the last taps when the tab is closed on a phone.
+  window.addEventListener("pagehide", function(){
+    if (!pending || !navigator.sendBeacon) return;
+    try {
+      navigator.sendBeacon(API, new Blob(
+        [JSON.stringify({ op: "tick", by: pending })],
+        { type: "application/json" }
+      ));
+      pending = 0;
+    } catch (e) {}
+  });
+
+  render();
+  pull();
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 # noahcarpenter.me
 
 Personal site and projects. Plain static HTML served by a Cloudflare **Worker**,
-with one dynamic route for the shared leaderboard. No build step, no
+with two dynamic routes: the shared leaderboard and the shared countdown. No build step, no
 dependencies — do not add a `package.json` unless you also configure the build,
 or deploys break.
 
@@ -12,12 +12,13 @@ convention does **not** apply here; routes are wired explicitly in
 ## Structure
 
 - `wrangler.jsonc` — Worker config: entry point, assets directory, KV binding
-- `worker.js` — entry point; routes `/api/scores`, serves everything else from `public/`
+- `worker.js` — entry point; routes `/api/scores` and `/api/countdown`, serves everything else from `public/`
 - `src/scores.js` — leaderboard API handlers
+- `src/countdown.js` — shared countdown API handlers
 - `public/` — everything served as static files:
   - `index.html` — homepage: the current stuff, then buttons to the two menus
   - `projects.html` — Projects menu (the MTG tools)
-  - `games.html` — Games menu (State Slam, State Race)
+  - `games.html` — Games menu (State Slam, State Race, Ranking Game)
   - `site.css` — shared styling for the homepage and the two menu pages
   - `404.html` — not-found page (self-contained, own styles)
   - `skull.webp` — header artwork
@@ -30,13 +31,48 @@ convention does **not** apply here; routes are wired explicitly in
   - `skull-cards.webp` — footer art on the three organizer tabs
   - `plant-maps.html` — Plant Maps (Back Yard / Front Yard)
   - `ranking-game.html` — Ranking Game (rank four drawn terms, lock, clear)
+  - `countdown.html` — The Countdown (tap the jar, 35 down to 0, shared across devices)
+  - `mayo.webp` — the jar, which is the Countdown's only button
   - `ck-binder-buylist.html` — Binder Buylist (search a binder against CK's buylist)
   - `game.css` — shared styling for both games
   - `game.js` — shared helpers, the name gate, the leaderboard client
   - `states.js` — state names + SVG paths (State Slam only, ~107KB)
   - `state-names.js` — just the 50 names (State Race only)
 - `test/scores.test.mjs` — tests for the leaderboard API
+- `test/countdown.test.mjs` — tests for the countdown API
 - `test/worker.test.mjs` — tests for request routing
+
+## The Countdown
+
+One number, 35 down to 0, shared by every device rather than stored per
+browser. It lives in the same KV namespace as the leaderboard under the key
+`countdown:mayo`, so it needed no new binding.
+
+Tapping the jar updates the screen straight away and sends the taps up in a
+batch about 0.7s after the last one — KV allows roughly one write per second to
+a single key, and tapping is faster than that. The page re-reads the shared
+number whenever the tab regains focus, so a tap on the phone shows up on the
+laptop. If the API can't be reached the page keeps counting in `localStorage`,
+says so, and flushes the held taps once it's back.
+
+### API
+
+```
+GET  /api/countdown                      -> { ok: true, left: 35, total: 35 }
+POST /api/countdown  {"op":"tick"}       -> counts one off
+POST /api/countdown  {"op":"tick","by":3}-> counts three off (floors at 0)
+POST /api/countdown  {"op":"set","left":35} -> puts the number back
+```
+
+There is no reset button on the page on purpose. To correct the number:
+
+```
+curl -X POST https://noahcarpenter.me/api/countdown \
+  -H 'Content-Type: application/json' -d '{"op":"set","left":35}'
+```
+
+Like the leaderboard, it's unauthenticated — anyone who finds the page can tap
+the jar. That's the intent.
 
 ## The leaderboard
 
@@ -77,6 +113,7 @@ finishing in the same instant could drop one entry. Fine at this scale.
 
 ```bash
 node test/scores.test.mjs
+node test/countdown.test.mjs
 node test/worker.test.mjs
 ```
 

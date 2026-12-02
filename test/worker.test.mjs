@@ -9,7 +9,10 @@ const b64 = s => 'data:text/javascript;base64,' + Buffer.from(s).toString('base6
 const read = p => readFile(new URL(p, import.meta.url), 'utf8');
 
 const scoresUrl = b64(await read('../src/scores.js'));
-const workerSrc = (await read('../worker.js')).replace('./src/scores.js', scoresUrl);
+const countdownUrl = b64(await read('../src/countdown.js'));
+const workerSrc = (await read('../worker.js'))
+  .replace('./src/scores.js', scoresUrl)
+  .replace('./src/countdown.js', countdownUrl);
 const worker = (await import(b64(workerSrc))).default;
 
 const kv = new Map();
@@ -54,10 +57,39 @@ console.log('\n— everything else falls through to static assets —');
   }
 }
 
+console.log('\n— the countdown route reaches its handler —');
+{
+  const r = await hit('/api/countdown');
+  const j = await r.json();
+  check('GET /api/countdown returns the shared number', r.status === 200 && j.ok === true && j.left === 35);
+
+  const p = await hit('/api/countdown', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'tick', by: 2 })
+  });
+  check('POST /api/countdown counts off', p.status === 200 && (await p.json()).left === 33);
+
+  const g = await (await hit('/api/countdown')).json();
+  check('the countdown persists to the next GET', g.left === 33);
+
+  const bad = await hit('/api/countdown', { method: 'DELETE' });
+  check('DELETE is rejected with 405', bad.status === 405);
+}
+
+console.log('\n— the two APIs keep out of one another\u2019s way —');
+{
+  const s = await (await hit('/api/scores?game=map-slam')).json();
+  check('ticking the countdown left the board alone', s.ok === true && s.rows.length === 1);
+}
+
 console.log('\n— the API is not shadowed by assets —');
 {
   const r = await hit('/api/scores?game=list-race');
   check('/api/scores never hits the asset binding', !(await r.clone().text()).startsWith('ASSET:'));
+
+  const c = await hit('/api/countdown');
+  check('/api/countdown never hits the asset binding', !(await c.clone().text()).startsWith('ASSET:'));
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
